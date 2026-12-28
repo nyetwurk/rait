@@ -1,13 +1,39 @@
 const menuId = "replace-all-in-tabs";
-browser.contextMenus.create({
-    id: menuId,
-    title: "Replace All In Tabs",
-    contexts: ["bookmark"]
-});
+const folderIds = new Set();
+
+function rememberFolders(node) {
+    if (!node) return;
+    if (node.type === "folder") folderIds.add(node.id);
+    for (const child of node.children ?? []) rememberFolders(child);
+}
+
+function forgetFolders(node) {
+    if (!node) return;
+    folderIds.delete(node.id);
+    for (const child of node.children ?? []) forgetFolders(child);
+}
+
+browser.bookmarks.onCreated.addListener((_id, node) => rememberFolders(node));
+browser.bookmarks.onRemoved.addListener((id, info) => forgetFolders(info?.node ?? { id }));
 
 // Firefox uses the same bookmark context for folders, bookmarks and separators.
-// Showing the item only for folders requires menus.refresh() after the menu is
-// already open, and macOS native menus duplicate items inserted at that point.
+// Fill the folder cache first so onShown can show the item without an async lookup.
+browser.bookmarks.getTree().then(([root]) => rememberFolders(root)).catch(() => {}).then(() => {
+    browser.contextMenus.create({
+        id: menuId,
+        title: "Replace All In Tabs",
+        contexts: ["bookmark"],
+        visible: false
+    });
+    browser.contextMenus.onShown.addListener(({ bookmarkId }) => {
+        if (!folderIds.has(bookmarkId)) return;
+        browser.contextMenus.update(menuId, { visible: true });
+        browser.contextMenus.refresh();
+    });
+    browser.contextMenus.onHidden.addListener(() => {
+        browser.contextMenus.update(menuId, { visible: false });
+    });
+});
 
 // Default options (used if storage is unset)
 const defaultOptions = ["keepPinnedTabs"];
