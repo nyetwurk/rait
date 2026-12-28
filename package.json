@@ -1,7 +1,7 @@
 {
   "name": "rait",
   "_comment_version": "NOTE: make copies version from manifest.json. See RELEASE.md.",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "description": "Replace All in Tabs Firefox Extension",
   "private": true,
   "type": "module",

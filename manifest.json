@@ -2,8 +2,8 @@
   "manifest_version": 2,
   "name": "Replace All in Tabs",
   "description": "Replace existing tabs with all bookmarks from a bookmark folder",
-  "version": "1.1.4",
-  "version_name": "1.1.4",
+  "version": "1.1.5",
+  "version_name": "1.1.5",
   "author": "Nye Liu",
   "browser_specific_settings": {
     "gecko": {
