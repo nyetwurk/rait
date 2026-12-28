@@ -16,6 +16,7 @@ export function loadExtension(opts = {}) {
     const updated = [];
     const created = [];
     const removed = [];
+    const queries = [];
     let nextTabId = 100;
     const nodes = opts.nodes ?? defaultNodes;
     const children = opts.children ?? { folder: [], empty: [] };
@@ -38,7 +39,10 @@ export function loadExtension(opts = {}) {
             }
         },
         tabs: {
-            query: async () => openTabs.map(tab => ({ ...tab })),
+            query: async info => {
+                queries.push(info);
+                return openTabs.map(tab => ({ ...tab }));
+            },
             update: async (id, prop) => {
                 if (opts.failUpdate?.includes(id) && !String(prop.url).startsWith("/error.html")) {
                     throw new Error("update failed");
@@ -55,5 +59,5 @@ export function loadExtension(opts = {}) {
         }
     };
     runInNewContext(source, { browser, console });
-    return { menu, events, bookmarks: browser.bookmarks, updated, created, removed, children };
+    return { menu, events, bookmarks: browser.bookmarks, updated, created, removed, queries, children };
 }

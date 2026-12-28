@@ -136,3 +136,28 @@ test("saved empty options reuse pinned tabs", async () => {
     await events.click(folderClick);
     assert.deepEqual(updated, [{ id: 1, url: "https://a.example/" }]);
 });
+
+test("tabs are replaced in the window the menu was used in", async () => {
+    const { events, created, queries } = loadExtension({
+        storage: { options: ["keepPinnedTabs"] },
+        tabs: [],
+        children: { folder: [{ url: "https://a.example/" }] }
+    });
+    await events.click(folderClick, { windowId: 7 });
+    // The query object comes from another VM context, so compare field by field.
+    assert.equal(queries.length, 1);
+    assert.equal(queries[0].windowId, 7);
+    assert.equal(created[0].windowId, 7);
+});
+
+test("the focused window is used when the menu carries no tab", async () => {
+    const { events, created, queries } = loadExtension({
+        storage: { options: ["keepPinnedTabs"] },
+        tabs: [],
+        children: { folder: [{ url: "https://a.example/" }] }
+    });
+    await events.click(folderClick);
+    assert.equal(queries.length, 1);
+    assert.equal(queries[0].currentWindow, true);
+    assert.equal(created[0].windowId, undefined);
+});
