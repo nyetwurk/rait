@@ -3,6 +3,7 @@ SHELL=/bin/bash
 override VERSION := $(shell jq -r '.version' manifest.json)
 
 FILES = LICENSE README.md manifest.json background.js browser-polyfill.js error.html error.js \
+	choose-window.html choose-window.css choose-window.js \
 	options/options.css options/options.html options/options.js \
         $(wildcard icons/*.svg icons/*.png)
 

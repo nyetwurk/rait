@@ -53,7 +53,7 @@ function constructErrorPageUrl(url, isNewTab) {
 
 // Helper function to update an existing tab or create a new one
 // Returns a promise that resolves with the tab object
-function tabUpdateOrCreate(id, prop, activate) {
+function tabUpdateOrCreate(id, prop, activate, windowId) {
     let finalProp = { ...prop }; // Copy properties
 
     // Only set 'active' property if explicitly told to activate
@@ -69,6 +69,10 @@ function tabUpdateOrCreate(id, prop, activate) {
     // Ensure 'active' is only set if needed, even for new tabs
     if (!activate) {
         delete finalProp.active; // Don't force inactive if not needed
+    }
+    // New tabs must land in the chosen window, not the focused one.
+    if (windowId != null) {
+        finalProp.windowId = windowId;
     }
     return browser.tabs.create(finalProp);
 }
@@ -109,7 +113,7 @@ function findReusableTabIndex(tabObjects, keepPinned) {
     }
 }
 
-async function updateAndRemoveOldTabs(originalTabs, bookmarks, recurseTasks, updateTasks, currentOptions) {
+async function updateAndRemoveOldTabs(originalTabs, bookmarks, recurseTasks, updateTasks, currentOptions, windowId) {
     // Debug: Log initial state
     // console.log("[Debug] Initial tabs:", originalTabs.map(t => ({id: t.id, pinned: t.pinned, url: t.url})));
     // console.log("[Debug] Options:", currentOptions);
@@ -118,7 +122,7 @@ async function updateAndRemoveOldTabs(originalTabs, bookmarks, recurseTasks, upd
     let isFirstUrlRef = { value: true };
 
     // Pass options down to recurseBookmarks
-    recurseBookmarks(oldTabObjects, bookmarks, recurseTasks, updateTasks, isFirstUrlRef, currentOptions);
+    recurseBookmarks(oldTabObjects, bookmarks, recurseTasks, updateTasks, isFirstUrlRef, currentOptions, windowId);
 
     try {
         await Promise.all(recurseTasks);
@@ -164,7 +168,7 @@ async function updateAndRemoveOldTabs(originalTabs, bookmarks, recurseTasks, upd
             let url = err.url;
             let errorPageUrl = constructErrorPageUrl(url, id == null);
             try {
-                await tabUpdateOrCreate(id, { url: errorPageUrl }, false);
+                await tabUpdateOrCreate(id, { url: errorPageUrl }, false, windowId);
                 // Debug: Log error page creation
                 // console.log(`[Debug] Created error page for ${url} in tab ${id}`);
             } catch (e) {
@@ -193,7 +197,7 @@ function loadTab(promise, id, url, updateTasks) {
     );
 }
 
-function recurseBookmarks(oldTabObjects, bookmarks, recurseTasks, updateTasks, isFirstUrlRef, currentOptions) {
+function recurseBookmarks(oldTabObjects, bookmarks, recurseTasks, updateTasks, isFirstUrlRef, currentOptions, windowId) {
     const keepPinned = currentOptions.includes("keepPinnedTabs");
 
     for (const child of bookmarks) {
@@ -223,43 +227,67 @@ function recurseBookmarks(oldTabObjects, bookmarks, recurseTasks, updateTasks, i
             }
 
             // Create/update tab and add task
-            let p = tabUpdateOrCreate(id, { url: child.url }, activate);
+            let p = tabUpdateOrCreate(id, { url: child.url }, activate, windowId);
             loadTab(p, id, child.url, updateTasks);
         } else {
             // Handle folders
             if (currentOptions.includes("recurse")) {
                 let getting = browser.bookmarks.getChildren(child.id)
-                    .then(newBookmarks => recurseBookmarks(oldTabObjects, newBookmarks, recurseTasks, updateTasks, isFirstUrlRef, currentOptions));
+                    .then(newBookmarks => recurseBookmarks(oldTabObjects, newBookmarks, recurseTasks, updateTasks, isFirstUrlRef, currentOptions, windowId));
                 recurseTasks.push(getting);
             }
         }
     }
 }
 
-async function replaceAllInTabs(id) {
-    // These task arrays are managed within updateAndRemoveOldTabs now
-    // let recurseTasks = [];
-    // let updateTasks = [];
-
+async function replaceAllInTabs(id, windowId, excludeTabId) {
     try {
         const settings = await browser.storage.local.get();
         const effectiveOptions = settings.options === undefined ? defaultOptions : settings.options;
 
         const [bms, tabs] = await Promise.all([
             browser.bookmarks.getChildren(id),
-            browser.tabs.query({ currentWindow: true })
+            browser.tabs.query(windowId != null ? { windowId } : { currentWindow: true })
         ]);
 
-        // Pass only necessary arguments down
-        await updateAndRemoveOldTabs(tabs, bms, [], [], effectiveOptions); // Pass empty arrays directly
+        // The window chooser tab itself is never a tab to replace or close here;
+        // it is removed separately once the replacement has run.
+        const originalTabs = tabs.filter(tab => tab.id !== excludeTabId);
+        await updateAndRemoveOldTabs(originalTabs, bms, [], [], effectiveOptions, windowId);
 
     } catch (e) {
         console.error("Error during replaceAllInTabs execution:", e);
     }
 }
 
+// A bookmark-menu click carries no tab, so it does not say which window the
+// menu was opened in (see #6). With a single window there is no ambiguity.
+// With several, the focused window may not be the one the menu came from, and
+// replacing its tabs would destroy the wrong window's tabs, so ask first.
+async function replaceAllInTabsFromMenu(bookmarkId) {
+    const windows = await browser.windows.getAll({ windowTypes: ["normal"] }).catch(() => []);
+    if (windows.length <= 1) return replaceAllInTabs(bookmarkId);
+    const url = browser.runtime.getURL(
+        `choose-window.html?bookmarkId=${encodeURIComponent(bookmarkId)}`
+    );
+    await browser.tabs.create({ url, active: true });
+}
+
+browser.runtime.onMessage.addListener(async (message, sender) => {
+    if (message?.type !== "replace-all-in-tabs:choose-window") return;
+    const { bookmarkId, windowId } = message;
+    if (typeof bookmarkId !== "string" || !Number.isInteger(windowId)) return;
+    const [node] = await browser.bookmarks.get(bookmarkId).catch(() => []);
+    if (node?.type !== "folder") return;
+    await browser.windows.update(windowId, { focused: true }).catch(() => {});
+    await replaceAllInTabs(bookmarkId, windowId, sender?.tab?.id);
+    if (sender?.tab?.id != null) {
+        await browser.tabs.remove(sender.tab.id).catch(() => {});
+    }
+});
+
 browser.contextMenus.onClicked.addListener(async ({ menuItemId, bookmarkId }) => {
     if (menuItemId !== menuId || !bookmarkId) return;
     const [node] = await browser.bookmarks.get(bookmarkId).catch(() => []);
-    if (node?.type === "folder") return replaceAllInTabs(bookmarkId);
+    if (node?.type === "folder") return replaceAllInTabsFromMenu(bookmarkId);
 });
