@@ -31,6 +31,8 @@ export function loadExtension(opts = {}) {
     const updated = [];
     const created = [];
     const removed = [];
+    const queries = [];
+    const windowUpdates = [];
     let nextTabId = 100;
     const nodes = opts.nodes ?? defaultNodes;
     const children = opts.children ?? { folder: [], empty: [] };
@@ -61,8 +63,19 @@ export function loadExtension(opts = {}) {
                 get: async () => opts.storage ?? { options: ["keepPinnedTabs", "closeOtherTabs"] }
             }
         },
+        windows: {
+            getAll: async () => opts.windows ?? [{ id: 1, focused: true, type: "normal" }],
+            update: async (id, props) => { windowUpdates.push({ id, ...props }); }
+        },
+        runtime: {
+            getURL: path => `moz-extension://test/${path}`,
+            onMessage: { addListener: fn => { events.message = fn; } }
+        },
         tabs: {
-            query: async () => openTabs.map(tab => ({ ...tab })),
+            query: async query => {
+                queries.push(query);
+                return openTabs.map(tab => ({ ...tab }));
+            },
             update: async (id, prop) => {
                 if (opts.failUpdate?.includes(id) && !String(prop.url).startsWith("/error.html")) {
                     throw new Error("update failed");
@@ -75,12 +88,12 @@ export function loadExtension(opts = {}) {
                 created.push(tab);
                 return tab;
             },
-            remove: async ids => { removed.push(...ids); }
+            remove: async ids => { removed.push(...(Array.isArray(ids) ? ids : [ids])); }
         }
     };
     runInNewContext(source, { browser, console });
     return {
-        menu, events, bookmarks: browser.bookmarks, updated, created, removed, children, nodes,
+        menu, events, bookmarks: browser.bookmarks, updated, created, removed, queries, windowUpdates, children, nodes,
         ready: (async () => {
             await treeGate;
             for (let i = 0; i < 20 && typeof events.show !== "function"; i++) {
