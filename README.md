@@ -8,6 +8,9 @@ to the legacy Tab Replace addon and the removed native browser functionality).
 
 * Adds a "Replace All in Tabs" option to the right-click context menu for
   bookmark folders.
+* When several windows are open, asks which window's tabs to replace first:
+  a bookmark-menu click does not identify its window, so the focused window
+  is not assumed to be the target.
 * Provides options (accessible via the extension popup) to:
   * Keep pinned tabs open.
   * Recursively open bookmarks in sub-folders.
